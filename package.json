@@ -1,0 +1,41 @@
+{
+  "name": "worker-purge",
+  "version": "2.0.0",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "npm@10.9.9",
+  "engines": { "node": ">=22.13.0" },
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:check": "wrangler deploy --dry-run --outdir dist",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "test:smoke": "node scripts/smoke.mjs",
+    "check": "npm run typecheck && npm test && npm run test:smoke"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261129.1",
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12",
+    "wrangler": "4.169.1",
+    "miniflare": "5.20261127.1-beta"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": { "description": "自动创建独立的 D1 数据库，保存上游、客户端密钥和路由。保留绑定名 DB；无需手动建表。" },
+      "ADMIN_PASSWORD": { "description": "设置管理面板的登录密码，建议至少 12 位，并保存在密码管理器中。不是上游 API Key。" },
+      "SESSION_SECRET": { "description": "填写独立随机密钥：推荐 32 字节随机数生成的 64 位十六进制字符串。可下载仓库 public/setup.html 在本地浏览器生成，或运行 openssl rand -hex 32。不要与密码或另一组密钥相同。" },
+      "MASTER_ENCRYPTION_KEY": { "description": "填写另一组独立的 64 位十六进制随机字符串，并备份。用于加密上游 API Key；更新部署时必须保留原值，不能重新生成。" },
+      "ALLOWED_ORIGIN": { "description": "允许调用网关 API 的浏览器来源。* 兼容各客户端；也可填写指定网站的 https://域名。管理面板有独立的会话和同源检查。" }
+    }
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.1"
+    }
+  }
+}

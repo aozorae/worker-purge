@@ -1,0 +1,16 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+*.log
+dist/
+.dev.vars.*
+.env.*
+!.dev.vars.example
+!.env.example
+.secrets*.json
+wrangler.local.toml
+wrangler.production.toml
+/.impeccable/
+/h.txt
+/stream.txt

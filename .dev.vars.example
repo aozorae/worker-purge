@@ -1,0 +1,8 @@
+# Deploy to Cloudflare 会将以下三个名称显示为 Worker Secrets 输入项。
+# 留空是为了避免所有用户共用模板密码；首次部署必须填写自己的值。
+# ADMIN_PASSWORD：管理员登录密码，建议使用密码管理器生成至少 12 位密码。
+ADMIN_PASSWORD=
+# 独立随机值，建议各生成 32 字节（64 位十六进制）；可用 public/setup.html 离线生成。
+SESSION_SECRET=
+# 加密上游 API Key；更新部署时保留原值并做好备份。
+MASTER_ENCRYPTION_KEY=

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Worker purge · 控制台</title>
+  <link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+  <div id="startup" class="login" aria-live="polite">
+    <section class="login-card startup-card">
+      <div class="brand"><span class="brand-mark" data-icon="brand"></span>Worker&nbsp;<span>purge</span></div>
+      <h1 id="startup-title">正在检查部署</h1>
+      <div id="startup-detail"><p class="muted">正在检查密钥配置和数据库，请稍候…</p></div>
+      <button id="startup-retry" type="button" class="hidden">重新检查</button>
+    </section>
+  </div>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="login-card">
+      <div class="brand"><span class="brand-mark" data-icon="brand"></span>Worker&nbsp;<span>purge</span></div>
+      <h1>登录控制台</h1>
+      <label for="password">控制台密码</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <button type="submit">登录</button>
+      <p id="login-error" class="error" role="alert"></p>
+      <p class="login-note">忘记密码时，在 Cloudflare 的 Variables and Secrets 中修改 <code>ADMIN_PASSWORD</code>。</p>
+    </form>
+  </div>
+  <div id="app" class="app hidden">
+    <header class="topbar">
+      <button id="menu" class="icon-btn" aria-controls="sidebar" aria-label="切换导航" title="切换导航" data-icon="menu"></button>
+      <div class="brand"><span class="brand-mark" data-icon="brand"></span>Worker&nbsp;<span>purge</span></div>
+      <span class="bar-label">管理控制台</span>
+      <button id="logout" class="quiet"><span data-icon="logout"></span>退出登录</button>
+    </header>
+    <aside id="sidebar" class="sidebar">
+      <nav id="nav" aria-label="主导航">
+        <button data-view="stats">仪表盘</button>
+        <button data-view="requests">请求记录</button><hr>
+        <button data-view="upstreams">上游</button>
+        <button data-view="keys">密钥</button>
+        <button data-view="connect">接入检查</button>
+        <button data-view="routes">路由</button><hr>
+        <button data-view="settings">注入设置</button>
+        <button data-view="logs">审计日志</button>
+      </nav>
+    </aside>
+    <main class="main">
+      <div class="page-head"><h1 id="view-title" tabindex="-1">仪表盘</h1>
+        <button id="dashboard-refresh" class="ghost"><span data-icon="refresh"></span>刷新状态</button>
+      </div>
+      <section id="view" class="view" aria-labelledby="view-title"></section>
+    </main>
+  </div>
+  <script src="/admin.js"></script>
+</body>
+</html>

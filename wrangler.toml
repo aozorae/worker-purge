@@ -1,0 +1,35 @@
+# 公共模板：首次部署创建自己的 Worker 和 D1；更新既有实例请保留原资源。
+# 部署按钮会把用户选择的名称与新建的资源 ID 写入用户自己的仓库。
+name = "worker-purge-template"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[triggers]
+crons = ["17 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "worker-purge-template"
+# 不填写维护者的 database_id。Wrangler 自动创建/复用当前 Worker 关联的 D1。
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+# 所有管理入口先经过 Worker 的 Access 检查，避免静态文件绕过入口。
+run_worker_first = true
+# Worker 将 /admin 映射到 /admin.html，禁用自动去扩展名重定向以免循环。
+html_handling = "none"
+
+[vars]
+ALLOWED_ORIGIN = "*"
+
+[secrets]
+required = ["ADMIN_PASSWORD", "SESSION_SECRET", "MASTER_ENCRYPTION_KEY"]
+
+[observability]
+enabled = false
+
+# 可选 Cloudflare Access / 密码哈希 / 提示词覆盖配置见 docs/DEPLOYMENT.md。
+# 密码与密钥使用 Worker Secrets；不要写入 vars 或提交到 Git。
