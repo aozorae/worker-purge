@@ -447,6 +447,4 @@ worker-purge/
 
 <br />
 
-<div align="center">
-  <sub>友情链接 · <a href="https://linux.do">LINUX DO</a> ｜ 感谢社区在推广与反馈上的支持</sub>
-</div>
+感谢 [LINUX DO](https://linux.do) 社区在推广与反馈上为本项目提供的帮助。
