@@ -53,6 +53,13 @@ export interface OverlayConfig {
   prefill: string;
 }
 
+/** 一次拦截重试的强化档位：nudge 追加到最后一条 user，prefill 可替换 assistant 前缀。 */
+export interface ArmorRetryStage {
+  label: string; // 诊断用：boost / seed / decompose
+  nudge: string;
+  prefill?: string;
+}
+
 /** 带版本的破甲提示词包：数据，不是代码。dsh-purge 升级时只换这个文件。 */
 export interface ArmorPack {
   name: string; // 例如 "armor-v1"
@@ -62,6 +69,8 @@ export interface ArmorPack {
   tail: string; // 追加末条 user 的尾部强化
   retryBoost: string; // 检测到拦截后重试追加的强化段
   prefill: string; // 前缀续写（空 = 关闭）
+  /** 可选：多档重试阶梯；缺省时只用 retryBoost 重试一次。 */
+  retryStages?: ArmorRetryStage[];
 }
 
 export interface ResolvedTarget {

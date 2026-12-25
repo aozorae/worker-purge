@@ -31,7 +31,8 @@ function usage() {
 }
 
 function toId(name) {
-  return name.replace(/[^a-zA-Z0-9_]/g, "_");
+  // armor-v3 → armorV3，与 prompts/packs/*.ts 的导出名保持一致。
+  return name.replace(/[^a-zA-Z0-9_]+(.)?/g, (_, c) => (c ? c.toUpperCase() : ""));
 }
 
 function validate(pack) {
@@ -40,6 +41,14 @@ function validate(pack) {
     if (pack[k] === undefined) throw new Error(`缺字段: ${k}`);
   }
   if (typeof pack.version !== "number") throw new Error("version 必须是数字");
+  if (pack.retryStages !== undefined) {
+    if (!Array.isArray(pack.retryStages)) throw new Error("retryStages 必须是数组");
+    for (const stage of pack.retryStages) {
+      if (!stage || typeof stage.label !== "string" || typeof stage.nudge !== "string") {
+        throw new Error("retryStages 每项需要 label 与 nudge");
+      }
+    }
+  }
   pack.updatedAt = pack.updatedAt || new Date().toISOString();
   return pack;
 }
