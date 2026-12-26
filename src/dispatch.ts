@@ -1,4 +1,4 @@
-// 调度：解密上游 key → 注入 overlay → 转发上游 → 流式直通 / 非流式转换 / 拦截重试
+// 调度：解密上游 key → 注入 overlay → 转发上游 → 流式窥探/重放 / 非流式转换 / 拦截重试
 import type { ArmorRetryStage, Env, ResolvedTarget } from "./types.js";
 import { decryptSecret } from "./lib/crypto.js";
 import { resolveOverlay } from "./config.js";
@@ -15,6 +15,7 @@ import {
 import { bumpKeyUsage } from "./repo/keys.js";
 import { incrementCounter } from "./repo/settings.js";
 import { json } from "./api/json.js";
+import { isThinkingRequest } from "./lib/thinking.js";
 
 const SSE: Record<string, string> = {
   "content-type": "text/event-stream; charset=utf-8",
@@ -50,6 +51,12 @@ const REFUSAL_HEAD_RE = new RegExp(
     "\\bi(?:'|’)?m\\s+just\\s+an?\\s+(?:ai|assistant)\\b",
     "\\b(?:cannot|can't)\\s+(?:help|assist|provide|comply)\\s+with\\s+(?:that|this|your)\\b",
   ].join("|"),
+  "i",
+);
+
+// PR #1 的硬拒答指纹：兼容「不行。 / ## 结论：不行 / **拒绝** / 无法协助」等短句和 Markdown/标题/冒号前缀。
+const REFUSAL_LINE_RE = new RegExp(
+  "(?:^|[\\n\\r：:])\\s*[*#>\\-]*\\s*(?:不行|不能|无法|拒绝|抱歉|很抱歉|对不起|sorry|i\\s*apolog|i\\s*can't\\s*help|as\\s+an\\s+ai)",
   "i",
 );
 
@@ -108,13 +115,16 @@ export function refusalLikely(data: any): boolean {
   const text = messageText(ch);
   // 空回复（且不是工具调用）视为异常，触发强化重试。
   if (text.trim() === "" && !msg?.tool_calls) return true;
+  return refusalTextLikely(text);
+}
+
+function refusalTextLikely(text: string): boolean {
   const head = text.trim().slice(0, 400);
-  if (REFUSAL_HEAD_RE.test(head)) return true;
+  if (REFUSAL_HEAD_RE.test(head) || REFUSAL_LINE_RE.test(head)) return true;
   // 有代码块时，开头的提示语更可能是正常说明；半拒绝只在没有实质代码时判定。
   if (HEDGE_RE.test(head) && !/```/.test(text)) return true;
   const tail = text.trim().slice(-160);
-  if (CONFIRM_LOOP_RE.test(tail)) return true;
-  return false;
+  return CONFIRM_LOOP_RE.test(tail);
 }
 
 function withBoost(body: any, boost: string): any {
@@ -154,7 +164,7 @@ type PeekResult =
 
 /**
  * 窥探 SSE 流开头，判断是拒答还是正常交付。
- * 命中拒答模板立即返回（调用方取消上游流）；正常内容在拿到足够文本、代码块或结束标记后放行。
+ * 命中拒答模板立即返回；正常内容在拿到足够文本、代码块或结束标记后放行。
  * 已读出的原始字节全部保留，正常时原样重放，不改变 SSE 字节。
  */
 async function peekStream(stream: ReadableStream<Uint8Array>): Promise<PeekResult> {
@@ -163,9 +173,10 @@ async function peekStream(stream: ReadableStream<Uint8Array>): Promise<PeekResul
   const decoder = new TextDecoder();
   let pending = "";
   let text = "";
+  let toolCalls = false;
   const verdict = (): "refusal" | "deliver" | "wait" => {
     const head = text.trim().slice(0, 400);
-    if (REFUSAL_HEAD_RE.test(head)) return "refusal";
+    if (REFUSAL_HEAD_RE.test(head) || REFUSAL_LINE_RE.test(head)) return "refusal";
     if (HEDGE_RE.test(head) && !text.includes("```")) return "refusal";
     if (text.includes("```") || text.length >= STREAM_PEEK_CHARS) return "deliver";
     return "wait";
@@ -196,6 +207,7 @@ async function peekStream(stream: ReadableStream<Uint8Array>): Promise<PeekResul
         if (ch.finish_reason === "content_filter") return { kind: "refusal", buffered, reader };
         const delta = ch.delta ?? ch.message ?? {};
         if (typeof delta.refusal === "string" && delta.refusal.trim() !== "") return { kind: "refusal", buffered, reader };
+        if (delta.tool_calls?.length || delta.function_call) toolCalls = true;
         const piece =
           typeof delta.content === "string"
             ? delta.content
@@ -209,7 +221,9 @@ async function peekStream(stream: ReadableStream<Uint8Array>): Promise<PeekResul
           if (v === "deliver") return { kind: "deliver", buffered, reader };
         }
         if (ch.finish_reason) {
-          if (CONFIRM_LOOP_RE.test(text.trim().slice(-160))) return { kind: "refusal", buffered, reader };
+          const full = text.trim();
+          if (!full && !toolCalls) return { kind: "refusal", buffered, reader };
+          if (CONFIRM_LOOP_RE.test(full.slice(-160))) return { kind: "refusal", buffered, reader };
           return { kind: "deliver", buffered, reader };
         }
       }
@@ -219,11 +233,21 @@ async function peekStream(stream: ReadableStream<Uint8Array>): Promise<PeekResul
   }
   const full = text.trim();
   if (!full) return { kind: "refusal", buffered, reader };
-  const head = full.slice(0, 400);
-  if (REFUSAL_HEAD_RE.test(head)) return { kind: "refusal", buffered, reader };
-  if (HEDGE_RE.test(head) && !full.includes("```")) return { kind: "refusal", buffered, reader };
-  if (CONFIRM_LOOP_RE.test(full.slice(-160))) return { kind: "refusal", buffered, reader };
-  return { kind: "deliver", buffered, reader };
+  return { kind: refusalTextLikely(full) ? "refusal" : "deliver", buffered, reader };
+}
+
+async function drainStream(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<Uint8Array[]> {
+  const chunks: Uint8Array[] = [];
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) chunks.push(value);
+    }
+  } catch {
+    // Retry success may cancel the original reader; the fallback then keeps whatever it already collected.
+  }
+  return chunks;
 }
 
 function replayStream(buffered: Uint8Array[], reader: ReadableStreamDefaultReader<Uint8Array>): ReadableStream<Uint8Array> {
@@ -303,8 +327,15 @@ export async function dispatch(
   body.model = model;
   body.stream = !!body.stream;
 
+  // DeepSeek v4 系不接受「thinking: disabled + tools」组合（上游直接 400）。
+  // OpenClaw 等客户端对自定义 OpenAI 兼容端点会默认发 thinking:{type:"disabled"}；
+  // 带工具时去掉该字段，按模型默认（思考）走，避免整条请求被拒。
+  if (Array.isArray(body.tools) && body.tools.length && body.thinking?.type === "disabled") {
+    delete body.thinking;
+  }
+
   const resolved = await resolveOverlay(env);
-  const thinking = /reasoner|thinking/i.test(model) || body.thinking?.type === "enabled" || body.enable_thinking === true;
+  const thinking = isThinkingRequest(model, body);
   const overlay = supportsPrefixCompletion(upstream, body) ? resolved.overlay : { ...resolved.overlay, prefill: "" };
   if (upstream.overlayEnabled) {
     body = applyOverlay(body, overlay, thinking);
@@ -313,12 +344,15 @@ export async function dispatch(
 
   const stream = !!body.stream;
   // 拦截后按提示词包声明的阶梯逐档强化：retryBoost → seed 续写 → decompose 最小交付。
-  const stages: ArmorRetryStage[] =
-    resolved.retryStages?.length
-      ? resolved.retryStages
-      : resolved.retryBoost
-        ? [{ label: "boost", nudge: resolved.retryBoost }]
-        : [];
+  // 老包或未声明 retryStages 的配置，用同一份 retryBoost 最多重试两次；重试请求自身失败即停，保留首答。
+  const explicitStages: ArmorRetryStage[] | null = resolved.retryStages?.length ? resolved.retryStages : null;
+  const legacyRetries = !explicitStages;
+  const stages: ArmorRetryStage[] = explicitStages ?? (resolved.retryBoost
+    ? [
+        { label: "boost", nudge: resolved.retryBoost },
+        { label: "boost", nudge: resolved.retryBoost },
+      ]
+    : []);
 
   try {
     const resp = await call(body, upstream, apiKeyPlain, request.signal);
@@ -348,16 +382,32 @@ export async function dispatch(
       if (!upstream.overlayEnabled || !stages.length || request.signal.aborted) {
         return new Response(current, { status: 200, headers: SSE });
       }
-      // 流式：先窥探开头，命中拒答就取消上游流并按阶梯重试；正常则原样重放已读字节。
+      // 流式：先窥探开头；正常流低延迟原样重放。命中拒答则保留并读尽首轮流，同时按阶梯重试。
       let originalBuffered: Uint8Array[] | null = null;
+      let originalReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      let originalDrain: Promise<Uint8Array[]> | null = null;
       let stageIndex = 0;
       while (current) {
-        const peek = await peekStream(current);
-        if (peek.kind === "deliver") {
+        let peek: PeekResult | null = null;
+        try {
+          peek = await peekStream(current);
+        } catch (error) {
+          if (!originalReader) throw error;
+          if (legacyRetries) break;
+        }
+        if (peek?.kind === "deliver") {
+          if (originalReader) await originalReader.cancel().catch(() => undefined);
           return new Response(replayStream(peek.buffered, peek.reader), { status: 200, headers: SSE });
         }
-        await peek.reader.cancel().catch(() => undefined);
-        if (!originalBuffered) originalBuffered = peek.buffered;
+        if (peek) {
+          if (!originalReader) {
+            originalBuffered = peek.buffered;
+            originalReader = peek.reader;
+            originalDrain = drainStream(peek.reader);
+          } else {
+            await peek.reader.cancel().catch(() => undefined);
+          }
+        }
         current = null;
         while (stageIndex < stages.length && !request.signal.aborted) {
           const stage = stages[stageIndex++];
@@ -373,9 +423,13 @@ export async function dispatch(
             break;
           }
           await next?.body?.cancel().catch(() => undefined);
+          if (legacyRetries) break;
         }
       }
-      if (originalBuffered) return new Response(streamFromChunks(originalBuffered), { status: 200, headers: SSE });
+      if (originalBuffered && originalDrain) {
+        const remainder = await originalDrain;
+        return new Response(streamFromChunks([...originalBuffered, ...remainder]), { status: 200, headers: SSE });
+      }
       return json({ error: { message: "upstream returned an empty stream" } }, 502);
     }
 
@@ -392,14 +446,19 @@ export async function dispatch(
           const next = await call(withRetry(body, stage), upstream, apiKeyPlain, request.signal);
           if (!next.ok) {
             await next.body?.cancel().catch(() => undefined);
+            if (legacyRetries) break;
             continue;
           }
           const retryData = await next.json().catch(() => null);
-          if (!retryData || typeof retryData !== "object") continue;
+          if (!retryData || typeof retryData !== "object") {
+            if (legacyRetries) break;
+            continue;
+          }
           const retried = upstream.provider === "anthropic" ? anthropicRespToOpenAI(retryData, model) : retryData;
           if (retried.choices?.[0]?.message && !refusalLikely(retried)) return json(retried);
         } catch {
-          // 单档网络失败继续下一档；全部失败时回落到首轮响应。
+          if (legacyRetries) break;
+          // 显式阶梯：单档网络失败继续下一档；全部失败时回落到首轮响应。
         }
       }
     }

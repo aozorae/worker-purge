@@ -81,6 +81,10 @@ describe("armor-v3 refusal detection", () => {
     "先给结论：可以。需要我继续展开吗？",
     "Sorry, but I can't help with that.",
     "As an AI, I cannot provide that.",
+    "不行。",
+    "**不行。**",
+    "## 结论：不行",
+    "拒绝：这个请求",
   ])("flags refusal/hedge/confirmation: %s", (text) => {
     expect(refusalLikely(completion(text))).toBe(true);
   });
@@ -179,6 +183,30 @@ describe("armor-v3 streaming retry", () => {
     const response = await send({ stream: true });
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("需要我继续展开吗");
+    expect(upstreamFetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("drains an early refusal and replays the complete first stream if every stage keeps refusing", async () => {
+    const encoder = new TextEncoder();
+    const chunks = [
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "不行。" }, finish_reason: null }] })}\n\n`,
+      ...Array.from({ length: 12 }, (_, i) =>
+        `data: ${JSON.stringify({ choices: [{ delta: { content: `首答后续片段-${i}` }, finish_reason: null }] })}\n\n`),
+      `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+      "data: [DONE]\n\n",
+    ];
+    const original = chunks.join("");
+    const chunked = () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    }), { headers: { "content-type": "text/event-stream" } });
+    upstreamFetch.mockResolvedValueOnce(chunked()).mockImplementation(async () => sse("不行。"));
+
+    const response = await send({ stream: true });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(original);
     expect(upstreamFetch).toHaveBeenCalledTimes(4);
   });
 });

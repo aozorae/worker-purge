@@ -1,5 +1,6 @@
 import type { Upstream } from "../types.js";
 import { safeExtraHeaders } from "../lib/headers.js";
+import { isThinkingRequest, isDeepSeekPrefixModel } from "../lib/thinking.js";
 
 const DEEPSEEK_PREFIX_PATHS = new Set(["", "/v1", "/beta", "/chat/completions", "/v1/chat/completions", "/beta/chat/completions"]);
 
@@ -16,12 +17,9 @@ function isDeepSeekPrefixEndpoint(baseUrl: string): boolean {
 /** Prefix completion is a provider feature, not part of the generic OpenAI protocol. */
 export function supportsPrefixCompletion(upstream: Upstream, body: any): boolean {
   const model = String(body.model ?? "");
-  // New DeepSeek models may default to thinking without an explicit parameter.
-  // Keep the known non-thinking legacy alias; otherwise require an explicit opt-out.
-  const nonThinking = model === "deepseek-chat" || body.thinking?.type === "disabled";
+  // Prefix completion 只对非思考请求开放；思考判定与 dispatch 共用 lib/thinking.ts，避免两处漂移。
   return upstream.provider !== "anthropic" && isDeepSeekPrefixEndpoint(upstream.baseUrl)
-    && nonThinking && !/reasoner|thinking/i.test(model)
-    && body.thinking?.type !== "enabled" && body.enable_thinking !== true;
+    && isDeepSeekPrefixModel(model) && !isThinkingRequest(model, body);
 }
 
 export function normalizeBaseUrl(baseUrl: string, beta = false): string {

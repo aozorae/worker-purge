@@ -10,6 +10,7 @@ import * as keyRepo from "../repo/keys.js";
 import * as routeRepo from "../repo/routes.js";
 import * as settingsRepo from "../repo/settings.js";
 import * as auditRepo from "../repo/audit.js";
+import { resolveOverlay } from "../config.js";
 import { listRequests, readRequest, retentionStart } from '../repo/requests.js';
 
 const PROVIDERS: Provider[] = ["openai", "anthropic", "gemini", "openai-compatible"];
@@ -149,7 +150,17 @@ export async function handleAdmin(request: Request, env: Env, url: URL, cors: Re
   if (p === "/api/routes" && m === "POST") return wrap(await guard(() => createRoute(request, env)));
   if (p.startsWith("/api/routes/") && (m === "PUT" || m === "DELETE")) return wrap(await guard(() => routeById(request, env, p, m)));
 
-  if (p === "/api/settings" && m === "GET") return wrap(json(await settingsRepo.getOverlaySettings(env.DB)));
+  if (p === "/api/settings" && m === "GET") return wrap(await guard(async () => {
+    const saved = await settingsRepo.getOverlaySettings(env.DB);
+    const resolved = await resolveOverlay(env);
+    return json({
+      ...saved,
+      effective: resolved.overlay,
+      source: resolved.source,
+      envOverride: resolved.source === "env",
+      version: resolved.version,
+    });
+  }));
   if (p === "/api/settings" && m === "PUT") return wrap(await guard(() => putSettings(request, env)));
 
   if (p === "/api/stats" && m === "GET") return wrap(json(await stats(env)));

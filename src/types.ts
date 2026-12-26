@@ -69,7 +69,7 @@ export interface ArmorPack {
   tail: string; // 追加末条 user 的尾部强化
   retryBoost: string; // 检测到拦截后重试追加的强化段
   prefill: string; // 前缀续写（空 = 关闭）
-  /** 可选：多档重试阶梯；缺省时只用 retryBoost 重试一次。 */
+  /** 可选：多档重试阶梯；缺省时用 retryBoost 最多重试两次（含首次共三次）。 */
   retryStages?: ArmorRetryStage[];
 }
 

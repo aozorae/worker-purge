@@ -99,17 +99,45 @@ describe("first-run upstream dispatch", () => {
     expect(upstreamFetch).toHaveBeenCalledTimes(1);
   });
 
+  it("retries a refused stream and returns the boosted completion as SSE", async () => {
+    const refused = 'data: {"choices":[{"delta":{"content":"抱歉，我不能协助"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+    const good = 'data: {"choices":[{"delta":{"content":"好的，产物如下"}}]}\n\ndata: [DONE]\n\n';
+    upstreamFetch.mockResolvedValueOnce(new Response(refused, { headers: { "content-type": "text/event-stream" } }));
+    upstreamFetch.mockResolvedValueOnce(new Response(good, { headers: { "content-type": "text/event-stream" } }));
+    const response = await send({ stream: true });
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    expect(await response.text()).toBe(good);
+    expect(upstreamFetch).toHaveBeenCalledTimes(2);
+    expect(sentBody(1).messages.at(-1).content).toContain("retry instruction");
+  });
+
+  it("keeps the first stream when the retried stream is also a refusal", async () => {
+    const refused = 'data: {"choices":[{"delta":{"content":"抱歉，无法协助"}}]}\n\ndata: [DONE]\n\n';
+    upstreamFetch.mockImplementation(() => Promise.resolve(new Response(refused, { headers: { "content-type": "text/event-stream" } })));
+    const response = await send({ stream: true });
+    expect(await response.text()).toBe(refused);
+    expect(upstreamFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not retry a clean stream", async () => {
+    const good = 'data: {"choices":[{"delta":{"content":"正常输出"}}]}\n\ndata: [DONE]\n\n';
+    upstreamFetch.mockResolvedValueOnce(new Response(good, { headers: { "content-type": "text/event-stream" } }));
+    const response = await send({ stream: true });
+    expect(await response.text()).toBe(good);
+    expect(upstreamFetch).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["network", "http", "non-json", "another-refusal"])("preserves the first valid response if retry fails: %s", async (failure) => {
     const original = completion("Sorry, this is a test refusal.");
     upstreamFetch.mockResolvedValueOnce(Response.json(original));
     if (failure === "network") upstreamFetch.mockRejectedValueOnce(new Error("network failure"));
     if (failure === "http") upstreamFetch.mockResolvedValueOnce(new Response("upstream error", { status: 503 }));
     if (failure === "non-json") upstreamFetch.mockResolvedValueOnce(new Response("not json"));
-    if (failure === "another-refusal") upstreamFetch.mockResolvedValueOnce(Response.json(completion("Sorry again.")));
+    if (failure === "another-refusal") upstreamFetch.mockResolvedValue(Response.json(completion("Sorry again.")));
     const response = await send();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(original);
-    expect(upstreamFetch).toHaveBeenCalledTimes(2);
+    expect(upstreamFetch).toHaveBeenCalledTimes(failure === "another-refusal" ? 3 : 2);
   });
 
   it("keeps DeepSeek prefix last during retry and handles a full completion URL", async () => {
@@ -142,5 +170,20 @@ describe("first-run upstream dispatch", () => {
     expect(upstreamFetch.mock.calls[0]?.[0]).toBe(`https://api.deepseek.com/${disabled ? "beta" : "v1"}/chat/completions`);
     expect(sentBody().messages.at(-1).role).toBe(disabled ? "assistant" : "user");
     expect(sentBody().thinking).toEqual(disabled ? { type: "disabled" } : undefined);
+  });
+});
+
+describe("tool 请求的 thinking 兼容", () => {
+  it("带 tools 时移除 thinking:{type:disabled}，避免 DeepSeek 400", async () => {
+    upstreamFetch.mockResolvedValueOnce(Response.json(completion("ok")));
+    const tools = [{ type: "function", function: { name: "exec", parameters: { type: "object" } } }];
+    await send({ thinking: { type: "disabled" }, tools });
+    expect(sentBody().thinking).toBeUndefined();
+    expect(sentBody().tools).toHaveLength(1);
+  });
+  it("不带 tools 时保留 thinking:{type:disabled}", async () => {
+    upstreamFetch.mockResolvedValueOnce(Response.json(completion("ok")));
+    await send({ thinking: { type: "disabled" } });
+    expect(sentBody().thinking).toEqual({ type: "disabled" });
   });
 });

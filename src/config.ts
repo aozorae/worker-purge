@@ -6,7 +6,7 @@ import { ACTIVE_PACK } from "../prompts/active.js";
 export interface ResolvedOverlay {
   overlay: OverlayConfig;
   retryBoost: string;
-  /** 多档重试阶梯；缺省时由 dispatch 退化为 retryBoost 单次重试。 */
+  /** 多档重试阶梯；仅提示词包显式声明时非空，老包为空并由 dispatch 用 retryBoost 降级重试。 */
   retryStages?: ArmorRetryStage[];
   version: string;
   source: "env" | "db" | "bundled" | "db-cached";
@@ -79,13 +79,8 @@ export async function resolveOverlay(env: Env): Promise<ResolvedOverlay> {
     prefill: pick(env.OVERLAY_PREFILL, dbOverlay?.prefill, pack.prefill),
   };
 
-  // 多档重试阶梯由提示词包声明；老包没有 retryStages 时退化为 retryBoost 单次重试。
-  const retryStages: ArmorRetryStage[] =
-    pack.retryStages?.length
-      ? pack.retryStages
-      : pack.retryBoost
-        ? [{ label: "boost", nudge: pack.retryBoost }]
-        : [];
+  // 多档重试阶梯只由提示词包显式声明；老包没有 retryStages 时，由 dispatch 用 retryBoost 降级重试。
+  const retryStages: ArmorRetryStage[] = pack.retryStages?.length ? pack.retryStages : [];
 
   return { overlay, retryBoost: pack.retryBoost, retryStages, version: `${pack.name}@${pack.version}`, source };
 }

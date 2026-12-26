@@ -14,3 +14,4 @@ wrangler.production.toml
 /.impeccable/
 /h.txt
 /stream.txt
+.DS_Store

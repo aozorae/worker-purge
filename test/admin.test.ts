@@ -64,4 +64,26 @@ describe("admin 输入校验", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: { message: "key modelRoutes must target an allowed upstream" } });
   });
+
+  it("注入设置返回实际生效值、来源和环境变量覆盖标记", async () => {
+    const statement = {
+      bind() { return statement; },
+      async all() { return { results: [] }; },
+      async first() { return null; },
+    };
+    const env = {
+      DB: { prepare() { return statement; } } as unknown as D1Database,
+      OVERLAY_SYSTEM: "环境变量覆盖的系统提示",
+    };
+    const url = new URL("https://gw.local/api/settings");
+    const res = await handleAdmin(new Request(url), env, url, {});
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.source).toBe("env");
+    expect(body.envOverride).toBe(true);
+    expect(body.effective.system).toBe("环境变量覆盖的系统提示");
+    expect(body.effective.tail.length).toBeGreaterThan(0);
+    expect(body.version).toMatch(/^armor-v3@/);
+    expect(body.system).toBe("");
+  });
 });

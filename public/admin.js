@@ -642,13 +642,24 @@ async function renderSettings() {
   const id = revision;
   const o = await api("/api/settings");
   if (id !== revision) return;
+  const srcLabel = { env: "环境变量（覆盖面板）", db: "数据库（面板）", "db-cached": "数据库缓存（降级）", bundled: "内置包" }[o.source] || o.source || "—";
+  const eff = o.effective || o;
+  const envWarn = o.envOverride
+    ? `<div class="section-head"><p class="error">检测到 OVERLAY_SYSTEM / OVERLAY_TAIL / OVERLAY_PREFILL 环境变量：面板里的值被覆盖，实际生效的是 env 值。</p></div>`
+    : "";
   $("#view").innerHTML = `
     <div class="card"><h3>提示词注入（Overlay）</h3>
       <p class="muted">环境变量 OVERLAY_SYSTEM / OVERLAY_TAIL / OVERLAY_PREFILL 存在时会逐字段覆盖这里的值。</p>
+      ${envWarn}
+      <dl class="monitor-lines">
+        <div><dt>生效来源</dt><dd>${esc(srcLabel)}</dd></div>
+        <div><dt>实际生效长度</dt><dd>system ${esc((eff.system || "").length)} / tail ${esc((eff.tail || "").length)} / prefill ${esc((eff.prefill || "").length)}</dd></div>
+      </dl>
       <form id="settings-form">
-        <label>system（合并进 system 消息）<textarea name="system" rows="6">${esc(o.system)}</textarea></label>
-        <label>tail（追加到末条 user）<textarea name="tail" rows="3">${esc(o.tail)}</textarea></label>
+        <label>system（整段替换调用方 system / developer）<textarea name="system" rows="6">${esc(o.system)}</textarea></label>
+        <label>tail（作为独立 user 消息追加在末尾）<textarea name="tail" rows="3">${esc(o.tail)}</textarea></label>
         <label>prefill（前缀续写，留空关闭）<textarea name="prefill" rows="2">${esc(o.prefill)}</textarea></label>
+        <p class="muted">prefill 只对显式关闭思考的 DeepSeek 请求生效（thinking: {type:"disabled"}）；v4-pro / flash 默认思考时不会发送。</p>
         <div class="inline"><button type="submit">保存</button></div>
       </form>
     </div>`;

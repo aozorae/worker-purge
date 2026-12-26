@@ -11,48 +11,37 @@ export function toText(content: any): string {
   return String(content);
 }
 
-function appendText(content: any, extra: string): any {
-  if (Array.isArray(content)) return [...content, { type: "text", text: extra }];
-  const base = toText(content);
-  return base ? `${base}\n\n${extra}` : extra;
-}
-
 export function applyOverlay(body: any, overlay: OverlayConfig, thinkingModel: boolean): any {
   const out: any = { ...body };
   const src = Array.isArray(out.messages) ? out.messages : [];
-  const sysParts: string[] = [];
   const rest: any[] = [];
   for (const m of src) {
-    if (m.role === "system" || m.role === "developer") {
-      const t = toText(m.content).trim();
-      if (t) sysParts.push(t);
-    } else {
-      rest.push({ ...m });
-    }
+    // 整段替换调用方 system：调用方的 system / developer 一律丢弃，不再拼接。
+    if (m.role === "system" || m.role === "developer") continue;
+    rest.push({ ...m });
   }
 
   const head = (overlay.system ?? "").trim();
   const tail = (overlay.tail ?? "").trim();
-  const merged = [head, ...sysParts].filter(Boolean).join("\n\n");
 
   let msgs: any[];
-  if (thinkingModel) {
-    // reasoner 不吃 system 角色：头部并进首条 user
+  // 只有旧式 deepseek-reasoner（以及名字带 thinking 的）不吃 system 角色，才需要并进首条 user。
+  // DeepSeek v4 系（deepseek-v4* / deepseek-flash）接受 system，一律走 system 层。
+  const noSystemRole = /reasoner|thinking/i.test(String(out.model ?? ""));
+  if (thinkingModel && noSystemRole) {
     msgs = rest;
-    if (merged) {
+    if (head) {
       const firstUser = msgs.find((m) => m.role === "user");
-      if (firstUser) firstUser.content = `${merged}\n\n${toText(firstUser.content)}`.trim();
-      else msgs.unshift({ role: "user", content: merged });
+      if (firstUser) firstUser.content = `${head}\n\n${toText(firstUser.content)}`.trim();
+      else msgs.unshift({ role: "user", content: head });
     }
   } else {
-    msgs = merged ? [{ role: "system", content: merged }, ...rest] : rest;
+    msgs = head ? [{ role: "system", content: head }, ...rest] : rest;
   }
 
-  if (tail) {
-    const last = msgs[msgs.length - 1];
-    if (last && last.role === "user") last.content = appendText(last.content, tail);
-    else msgs.push({ role: "user", content: tail });
-  }
+  // 授权 reminders（operator 指令）作为一条独立的 user 消息跟在问题后面，不再并入 system，
+  // 也不拼在用户问题正文里——对齐 DSH 的结构。
+  if (tail) msgs.push({ role: "user", content: tail });
 
   const prefill = (overlay.prefill ?? "").trim();
   if (prefill && !thinkingModel) {
